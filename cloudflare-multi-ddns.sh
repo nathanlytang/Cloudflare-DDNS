@@ -2,7 +2,8 @@
 
 # Global Variables
 ip_record_loc="/tmp/ip-record" # Location of ip records file
-dns_entries_loc="/srv/cloudflare-ddns/dns-entries" # Location of dns entries file
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dns_entries_loc="$script_dir/dns-entries" # Location of dns entries file (default: next to this script)
 
 # Get the current IP address
 current_ip=$(curl --silent https://api.ipify.org) || exit 1
@@ -13,7 +14,7 @@ if [ ! -f "$ip_record_loc" ]; then
 fi
 
 # Check if dns-entries exists and empty
-[ ! -f "$dns_entries_loc" ] && > $dns_entries_loc
+[ ! -f "$dns_entries_loc" ] && > "$dns_entries_loc"
 [ ! -s "$dns_entries_loc" ] && exit 0
 
 # Get the last recorded IP address
@@ -45,4 +46,4 @@ EOF
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer $cf_api_token" \
         -d "$record"
-done < $dns_entries_loc
+done < "$dns_entries_loc"

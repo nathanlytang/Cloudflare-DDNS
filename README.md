@@ -42,11 +42,12 @@ It's recommended to use the "Edit zone DNS" template.
     cf_api_token= # Insert API token here
     zone_id= # Insert zone ID here
     ip_record_loc="/tmp/ip-record" # Location of ip records file
-    dns_entries_loc="/srv/cloudflare-ddns/dns-entries" # Location of dns entries file
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    dns_entries_loc="$script_dir/dns-entries" # Location of dns entries file (default: next to this script)
     ```
 
     * The zone ID can be found on your Cloudflare dashboard, and your API key can be found in your profile.
-    * You may also wish to change the location of your dns entries and IP records files: you can do so here.
+    * By default the `dns-entries` file lives in the same directory as the script.  You may also wish to change the location of your dns entries and IP records files: you can do so here.
 
 
 4.  Get your A-record ID's
@@ -56,7 +57,7 @@ It's recommended to use the "Edit zone DNS" template.
     `
 
 
-5.  Create a new file called `dns-entries` in the same directory and place each entry on a new line.  
+5.  Create a new file called `dns-entries` in the same directory as the script and place each entry on a new line.  
     * In each entry, list the A-Record Name, A-Record ID, TTL, and Proxied, each separated by a single space.
 
     Eg.
@@ -94,8 +95,10 @@ Eg.
 Instead of looking up record IDs by hand (steps 4 and 5), you can use `update-dns-entries.sh` to pick records from a list.  It requires `curl` and `jq`.
 
 ```bash
-./update-dns-entries.sh -t API_TOKEN -z ZONE_ID [-z ZONE_ID ...] [-f /srv/cloudflare-ddns/dns-entries] [-s]
+./update-dns-entries.sh -t API_TOKEN -z ZONE_ID [-z ZONE_ID ...] [-f FILE] [-s]
 ```
+
+* `-f` sets the `dns-entries` file to update.  It defaults to `dns-entries` in the same directory as the script, the same place the DDNS scripts look.
 
 * The script fetches every A record in the given zone(s) and lists them, marking the ones already in `dns-entries` as *monitored* and the rest as *new*.
 * Use the arrow keys (or `j`/`k`) to move, `Space` to select or deselect, `a` to select or deselect all, and `Enter` to continue (`q` quits without changes).

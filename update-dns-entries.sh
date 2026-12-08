@@ -19,7 +19,7 @@ Usage: $(basename "$0") -t API_TOKEN -z ZONE_ID [-z ZONE_ID ...] [-f FILE] [-s]
   -z ZONE_ID     Zone ID to fetch records from. Repeat the flag, or separate
                  several IDs with commas, to work with more than one zone.
   -f FILE        dns-entries file to update
-                 (default: /srv/cloudflare-ddns/dns-entries)
+                 (default: dns-entries next to this script)
   -s             Write entries in the single-zone format used by
                  cloudflare-ddns.sh (name id ttl proxied). Only valid with one
                  zone. Without -s, the multi-zone format used by
@@ -37,7 +37,8 @@ EOF
 # ---------------------------------------------------------------------------
 cf_api_token=""
 zone_ids=()
-dns_entries_loc="/srv/cloudflare-ddns/dns-entries"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dns_entries_loc="$script_dir/dns-entries"
 format=""          # "single" or "multi"
 format_flag=""
 
