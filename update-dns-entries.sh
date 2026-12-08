@@ -142,8 +142,23 @@ r_ttl=()
 r_proxied=()
 r_monitored=() # 1 if already in dns-entries
 r_selected=()  # 1 if selected in the UI
+r_dead=()      # 1 if in dns-entries but the record no longer exists in Cloudflare
+
+add_record() {  # zone zname id name content ttl proxied monitored selected dead
+    r_zone+=("$1"); r_zname+=("$2"); r_id+=("$3"); r_name+=("$4")
+    r_content+=("$5"); r_ttl+=("$6"); r_proxied+=("$7")
+    r_monitored+=("$8"); r_selected+=("$9"); r_dead+=("${10}")
+}
 
 for zone in "${zone_ids[@]}"; do
+    # Records no longer carry zone_name, so look the zone's name up once
+    zone_name=$(curl --silent \
+        "https://api.cloudflare.com/client/v4/zones/$zone" \
+        -H "Authorization: Bearer $cf_api_token" \
+        -H "Content-Type: application/json" | jq -r '.result.name // empty' 2> /dev/null)
+    [ -z "$zone_name" ] && zone_name=$zone
+
+    zone_fetched_ids=" "
     page=1
     total_pages=1
     while [ "$page" -le "$total_pages" ]; do
@@ -166,23 +181,32 @@ for zone in "${zone_ids[@]}"; do
         total_pages=$(jq -r '.result_info.total_pages // 1' <<< "$response")
         [ "$total_pages" -lt 1 ] 2> /dev/null && total_pages=1
 
-        while IFS=$'\t' read -r id name content ttl proxied zname; do
+        while IFS=$'\t' read -r id name content ttl proxied; do
             [ -z "$id" ] && continue
-            r_zone+=("$zone")
-            r_zname+=("$zname")
-            r_id+=("$id")
-            r_name+=("$name")
-            r_content+=("$content")
-            r_ttl+=("$ttl")
-            r_proxied+=("$proxied")
+            zone_fetched_ids+="$id "
             if [[ "$monitored_ids" == *" $id "* ]]; then
-                r_monitored+=(1); r_selected+=(1)
+                add_record "$zone" "$zone_name" "$id" "$name" "$content" "$ttl" "$proxied" 1 1 0
             else
-                r_monitored+=(0); r_selected+=(0)
+                add_record "$zone" "$zone_name" "$id" "$name" "$content" "$ttl" "$proxied" 0 0 0
             fi
-        done < <(jq -r '.result[] | [.id, .name, .content, (.ttl|tostring), (.proxied|tostring), (.zone_name // "")] | @tsv' <<< "$response")
+        done < <(jq -r '.result[] | [.id, .name, .content, (.ttl|tostring), (.proxied|tostring)] | @tsv' <<< "$response")
 
         page=$((page + 1))
+    done
+
+    # Dead entries: in dns-entries for this zone, but no longer in Cloudflare.
+    # Single-zone files belong to the one zone given. They start selected (kept).
+    for line in "${existing_lines[@]+"${existing_lines[@]}"}"; do
+        read -r -a f <<< "$line"
+        [ ${#f[@]} -eq 0 ] && continue
+        if [ "$format" = "single" ]; then
+            e_zone=$zone; e_name=${f[0]}; e_id=${f[1]}; e_ttl=${f[2]:-}; e_proxied=${f[3]:-}
+        else
+            e_zone=${f[1]}; e_name=${f[2]}; e_id=${f[3]}; e_ttl=${f[4]:-}; e_proxied=${f[5]:-}
+        fi
+        [ "$e_zone" = "$zone" ] || continue
+        [[ "$zone_fetched_ids" == *" $e_id "* ]] && continue
+        add_record "$zone" "$zone_name" "$e_id" "$e_name" "-" "$e_ttl" "$e_proxied" 1 1 1
     done
 done
 
@@ -191,6 +215,9 @@ if [ "$count" -eq 0 ]; then
     echo "No A records found in the given zone(s)."
     exit 0
 fi
+
+dead_count=0
+for ((i = 0; i < count; i++)); do [ "${r_dead[i]}" = 1 ] && dead_count=$((dead_count + 1)); done
 
 # ---------------------------------------------------------------------------
 # Interactive selection
@@ -225,6 +252,7 @@ render() {
     rows=$(tput lines 2> /dev/null || echo 24)
     cols=$(tput cols 2> /dev/null || echo 80)
     height=$((rows - 6))
+    [ $dead_count -gt 0 ] && height=$((height - 1))
     [ $height -lt 3 ] && height=3
 
     [ $cursor -lt $top ] && top=$cursor
@@ -236,6 +264,12 @@ render() {
     printf '%sSelect the A records to keep updated%s  (%d of %d selected)%s[K\n' \
         "$C_BOLD" "$C_RESET" "$n_sel" "$count" "$ESC"
     printf '%sFile: %s (%s-zone format)%s%s[K\n' "$C_DIM" "$dns_entries_loc" "$format" "$C_RESET" "$ESC"
+    if [ $dead_count -gt 0 ]; then
+        if [ $dead_count -eq 1 ]; then line="Warning: 1 entry no longer exists"
+        else line="Warning: $dead_count entries no longer exist"; fi
+        line+=" in Cloudflare. Deselect to remove (d = deselect all missing)."
+        printf '%s%s%s%s[K\n' "$C_RED" "${line:0:cols}" "$C_RESET" "$ESC"
+    fi
     line=$(printf '    %-*s  %-*s  %-*s  %-5s  %-7s  %s' \
         "$w_zone" "ZONE" "$w_name" "NAME" "$w_ip" "IP" "TTL" "PROXIED" "STATUS")
     printf '%s%s%s%s[K\n' "$C_BOLD" "${line:0:cols}" "$C_RESET" "$ESC"
@@ -246,7 +280,11 @@ render() {
             continue
         fi
         [ "${r_selected[i]}" = 1 ] && mark="[x]" || mark="[ ]"
-        if [ "${r_monitored[i]}" = 1 ]; then
+        if [ "${r_dead[i]}" = 1 ]; then
+            color=$C_RED
+            if [ "${r_selected[i]}" = 1 ]; then status="missing in Cloudflare"
+            else status="missing -> remove"; fi
+        elif [ "${r_monitored[i]}" = 1 ]; then
             if [ "${r_selected[i]}" = 1 ]; then status="monitored"; color=$C_GREEN
             else status="monitored -> remove"; color=$C_RED; fi
         else
@@ -265,7 +303,9 @@ render() {
     done
 
     printf '%s[K\n' "$ESC"
-    line="Up/Down move  Space select  a all/none  Enter continue  q quit"
+    line="Up/Down move  Space select  a all/none"
+    [ $dead_count -gt 0 ] && line+="  d deselect missing"
+    line+="  Enter continue  q quit"
     [ $count -gt $height ] && line+="  ($((cursor + 1))/$count)"
     printf '%s%s%s%s[K%s[J' "$C_DIM" "${line:0:cols}" "$C_RESET" "$ESC" "$ESC"
 }
@@ -288,6 +328,8 @@ while true; do
             all=1
             for ((i = 0; i < count; i++)); do [ "${r_selected[i]}" = 1 ] || all=0; done
             for ((i = 0; i < count; i++)); do r_selected[i]=$((1 - all)); done ;;
+        d|D)
+            for ((i = 0; i < count; i++)); do [ "${r_dead[i]}" = 1 ] && r_selected[i]=0; done ;;
         "") result="done"; break ;;          # Enter
         q|Q) result="quit"; break ;;
     esac
@@ -323,6 +365,17 @@ for ((i = 0; i < count; i++)); do
     fi
 done
 
+kept_dead=0
+for ((i = 0; i < count; i++)); do
+    [ "${r_dead[i]}" = 1 ] && [ "${r_selected[i]}" = 1 ] && kept_dead=$((kept_dead + 1))
+done
+if [ $kept_dead -gt 0 ]; then
+    printf '%sWarning: keeping %d entr%s whose record no longer exists in Cloudflare.\n' \
+        "$C_RED" "$kept_dead" "$([ $kept_dead -eq 1 ] && echo y || echo ies)"
+    printf '         The ddns script will fail to update them; rerun this and deselect them to remove.%s\n' \
+        "$C_RESET"
+fi
+
 if [ "$remove_ids" = " " ] && [ ${#add_idx[@]} -eq 0 ]; then
     echo "Nothing to change."
     exit 0
@@ -331,7 +384,9 @@ fi
 echo "Changes to $dns_entries_loc:"
 for ((i = 0; i < count; i++)); do
     if [[ "$remove_ids" == *" ${r_id[i]} "* ]]; then
-        printf '  %s- %s (%s)%s\n' "$C_RED" "${r_name[i]}" "${r_zname[i]}" "$C_RESET"
+        note=""
+        [ "${r_dead[i]}" = 1 ] && note=", missing in Cloudflare"
+        printf '  %s- %s (%s%s)%s\n' "$C_RED" "${r_name[i]}" "${r_zname[i]}" "$note" "$C_RESET"
     fi
 done
 for i in "${add_idx[@]+"${add_idx[@]}"}"; do

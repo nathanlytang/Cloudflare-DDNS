@@ -100,6 +100,7 @@ Instead of looking up record IDs by hand (steps 4 and 5), you can use `update-dn
 * The script fetches every A record in the given zone(s) and lists them, marking the ones already in `dns-entries` as *monitored* and the rest as *new*.
 * Use the arrow keys (or `j`/`k`) to move, `Space` to select or deselect, `a` to select or deselect all, and `Enter` to continue (`q` quits without changes).
 * Selected records are added to `dns-entries` and deselected monitored records are removed.  You are asked to confirm before anything is written, and the previous file is saved as `dns-entries.bak`.
+* Entries in `dns-entries` whose record no longer exists in Cloudflare are flagged in red as *missing in Cloudflare*.  They stay selected (kept) unless you deselect them; press `d` to deselect all of them at once.
 * Pass `-z` several times (or comma-separate IDs) to work with multiple zones.  Entries are written in the `cloudflare-multi-ddns.sh` format by default; use `-s` for the single-zone `cloudflare-ddns.sh` format.  An existing file's format is detected automatically.
 
 ## Notes
